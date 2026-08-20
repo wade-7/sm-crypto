@@ -1,0 +1,74 @@
+# ===== 编译产物 =====
+# 目标文件 / 中间文件
+*.o
+*.obj
+*.lo
+*.slo
+*.mod
+*.smod
+
+# 预编译头
+*.gch
+*.pch
+
+# 静态库
+*.a
+*.lib
+*.la
+*.lai
+
+# 动态库
+*.so
+*.so.*
+*.dylib
+*.dll
+*.dylib.*
+
+# 可执行文件
+*.exe
+*.out
+*.app
+
+# ===== 构建目录 =====
+build/
+cmake-build-*/
+out/
+bin/
+lib/
+Debug/
+Release/
+x64/
+x86/
+.vs/
+
+# ===== CMake =====
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+CMakeUserPresets.json
+
+# ===== 测试 / 覆盖率 =====
+*.gcda
+*.gcno
+*.gcov
+coverage/
+Testing/
+test-results/
+
+# ===== IDE / 编辑器 =====
+.idea/
+*.iml
+.vscode/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.cache/
+.clangd
+compile_commands.json
+
+# ===== 系统文件 =====
+.DS_Store
+Thumbs.db
+desktop.ini
