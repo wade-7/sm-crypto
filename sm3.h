@@ -20,9 +20,9 @@
 // 例：rotl(0x12345678u, 4) 的结果应为 0x23456781u
 // TODO(你)：取消下面注释，填上实现（就一行）：
 // 提示：(x << n) | (x >> (32 - n))
-// inline std::uint32_t rotl(std::uint32_t x, int n) {
-//     return ;  // ← 在这里填
-// }
+inline std::uint32_t rotl(std::uint32_t x, int n) {
+    return (x << n) | (x >> (32 - n)); 
+}
 
 // ===== 最终 API（先放着，暂时用不到）=====
 // SM3 杂凑：输入 data[0..len)，输出 32 字节摘要到 out

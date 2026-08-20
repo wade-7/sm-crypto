@@ -10,7 +10,7 @@ int main() {
 
     // ===== 第1步做完后（rotl 实现好了），取消下面两行注释，重新编译运行 =====
     // 期望看到：rotl(0x12345678, 4) = 23456781
-    // std::cout << "rotl(0x12345678, 4) = " << std::hex << rotl(0x12345678u, 4) << std::endl;
+    std::cout << "rotl(0x12345678, 4) = " << std::hex << rotl(0x12345678u, 4) << std::endl;
 
     return 0;
 }
