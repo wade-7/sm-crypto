@@ -48,6 +48,10 @@ cmake_install.cmake
 CTestTestfile.cmake
 CMakeUserPresets.json
 
+# ===== 参考资料 =====
+# 国标 PDF 体积大，不入库（注意文件名里 .pdf 前有个空格）
+GB_T_32905_2016 .pdf
+
 # ===== 测试 / 覆盖率 =====
 *.gcda
 *.gcno
