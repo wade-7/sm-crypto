@@ -46,7 +46,8 @@ std::uint32_t Tj(int j) { return j <= 15 ? 0x79cc4519 : 0x7a879d8a; }
 
 // 32 位字循环左移 n 位
 std::uint32_t rotl(std::uint32_t x, int n) {
-    return (x << n)| (x >> (32 - n)); 
+    if (n == 0) return x;
+    return (x << n) | (x >> (32 - n)); 
 }
 
 // 轮布尔函数 FF_j（标准 4.3 布尔函数）：前 16 轮异或，后 48 轮多数函数
@@ -140,7 +141,6 @@ std::array<std::uint32_t, SM3_EXPAND_SIZE_2> sm3_expand_2(
     return w_expand_2;
 }
 
-
 // 压缩函数 CF（标准 5.3.3 节）：对一个分组 B 做 64 轮迭代压缩，返回 V(i+1)
 std::array<std::uint32_t, SM3_IV_SIZE> sm3_cf(
     std::array<std::uint32_t, SM3_IV_SIZE> v,
@@ -151,6 +151,7 @@ std::array<std::uint32_t, SM3_IV_SIZE> sm3_cf(
 
     std::array<std::uint32_t, SM3_IV_SIZE> temp = v;   // 保存 V(i)，用于最后的异或
 
+    //64轮混淆
     for (std::size_t j = 0; j < 64; ++j) {
         // 中间变量（标准 5.3.3）：SS1、SS2、TT1、TT2
         const std::uint32_t ss1 = rotl(rotl(v[0], 12) + v[4] + rotl(Tj(j), j % 32), 7);
@@ -176,6 +177,50 @@ std::array<std::uint32_t, SM3_IV_SIZE> sm3_cf(
         result[k] = v[k] ^ temp[k];
     }
     return result;
+} 
+
+//迭代至最后
+std::array<std::uint32_t,SM3_IV_SIZE> sm3_compress(const std::vector<std::uint8_t> sm3_pad){
+        std::array<std::uint32_t, SM3_PRE_SIZE> b_i;
+        std::array<std::uint32_t, SM3_IV_SIZE> v{};
+        for (std::size_t k = 0; k < SM3_IV_SIZE; ++k){
+            v[k] = SM3_IV[k];
+        } 
+        std::size_t i = 0;
+        while (i * SM3_BLOCK_BYTES < sm3_pad.size()){
+           b_i = sm3_block_to_words(sm3_pad, i);
+           v = sm3_cf(v, b_i);
+           i ++;
+        }
+        return v;
+    }
+
+// SM3 杂凑（标准 5.3.1 主流程）：填充 → 逐分组压缩 → 8 字大端转 32 字节摘要
+void sm3_hash(const std::uint8_t* data, std::size_t len, std::uint8_t out[32]) {
+    const std::vector<std::uint8_t> msg(data, data + len);
+    const std::vector<std::uint8_t> padded = sm3_pad(msg);
+    const std::array<std::uint32_t, SM3_IV_SIZE> v = sm3_compress(padded);
+    for (std::size_t k = 0; k < SM3_IV_SIZE; ++k) {          // 8 个字按大端拼成 32 字节
+        out[4 * k]     = static_cast<std::uint8_t>(v[k] >> 24);
+        out[4 * k + 1] = static_cast<std::uint8_t>(v[k] >> 16);
+        out[4 * k + 2] = static_cast<std::uint8_t>(v[k] >> 8);
+        out[4 * k + 3] = static_cast<std::uint8_t>(v[k]);
+    }
 }
+
+// 便捷函数：输入字符串，返回 64 位小写十六进制摘要
+std::string sm3_hex(const std::string& data) {
+    std::uint8_t digest[32];
+    sm3_hash(reinterpret_cast<const std::uint8_t*>(data.data()), data.size(), digest);
+    static const char hex_digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (int i = 0; i < 32; ++i) {
+        out.push_back(hex_digits[digest[i] >> 4]);
+        out.push_back(hex_digits[digest[i] & 0x0F]);
+    }
+    return out;
+}
+
 
 }  // namespace sm3
