@@ -1,31 +1,28 @@
 // SM3 实现（GB/T 32905-2016）
 //
-// ── 命名规范（与头文件路线图一致）──
-//   算法主步骤统一用 sm3_ 前缀（snake_case）：
-//     sm3_pad        消息填充（标准 5.2 节）
-//     sm3_expand_1/2 消息扩展（标准 5.3.2 节）
-//     sm3_cf         压缩函数（标准 5.3.3 节）
-//     sm3_hash       主流程（标准 5.3.1 节）
-//   内部轮工具函数保留国标短名，仅本文件内部使用：
-//     rotl（国标 <<< 运算）、Tj（4.2 常量）、
-//     FF/GG（4.3 布尔函数）、P0/P1（4.4 置换函数）
+// ── 文件结构 ──
+//   匿名命名空间内：算法内部实现（常量、轮工具、填充、扩展、压缩）
+//   命名空间 sm3 内：仅暴露公共 API（sm3_hash / sm3_hex），与 sm3.h 一致
 //
-// ── 已实现 ──
-//   rotl、Tj、FF/GG、P0/P1              内部轮工具函数（国标第 4 章）
-//   sm3_pad             消息填充（标准 5.2 节）
-//   sm3_block_to_words  分组拆字（标准 5.3.1/5.3.2 节：64 字节分组 → 16 个字）
-//   sm3_expand_1/2      消息扩展（标准 5.3.2 节：W[0..67]、W'[0..63]）
-//   sm3_cf              压缩函数（标准 5.3.3 节：64 轮迭代）
-//
-// ── 未完成（待实现，按顺序）──
-//   1. sm3_hash      主流程组装（标准 5.3.1 节，头文件已声明）
+// ── 内部实现（对照国标章节）──
+//   rotl / Tj / FF / GG / P0 / P1        轮工具函数（标准第 4 章）
+//   sm3_pad              消息填充（标准 5.2 节）
+//   sm3_block_to_words   分组拆字（标准 5.3.2 节：64 字节 → 16 个字）
+//   sm3_expand_1/2       消息扩展（标准 5.3.2 节：W[0..67]、W'[0..63]）
+//   sm3_cf               压缩函数（标准 5.3.3 节：64 轮迭代）
+//   sm3_compress         多分组迭代（标准 5.3.1 节）
 
 #include "sm3.h"
-#include <vector>
-#include <array>
-namespace sm3 {
 
-// ── SM3 常量 ──
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace sm3 {
+namespace {
+
+// ── 常量 ──
 constexpr std::size_t SM3_BLOCK_BYTES    = 64;   // 一个分组 = 512 位 = 64 字节
 constexpr std::size_t SM3_WORD_BYTES     = 4;    // 一个字 32 位 = 4 字节
 constexpr std::size_t SM3_LEN_FIELD_BYTES = 8;   // 长度字段 64 位 = 8 字节
@@ -41,47 +38,50 @@ constexpr std::uint32_t SM3_IV[SM3_IV_SIZE] = {
     0xa96f30bc, 0x163138aa, 0xe38dee4d, 0xb0fb0e4e
 };
 
-// 轮常数 Tj（标准 4.2 常量）：前 16 轮用 0x79cc4519，后 48 轮用 0x7a879d8a
+// ── 轮工具函数（标准第 4 章）──
+
+// 轮常数 Tj：前 16 轮用 0x79cc4519，后 48 轮用 0x7a879d8a
 std::uint32_t Tj(int j) { return j <= 15 ? 0x79cc4519 : 0x7a879d8a; }
 
-// 32 位字循环左移 n 位
+// 32 位字循环左移 n 位（n==0 时右移 32 位是未定义行为，提前返回）
 std::uint32_t rotl(std::uint32_t x, int n) {
     if (n == 0) return x;
-    return (x << n) | (x >> (32 - n)); 
+    return (x << n) | (x >> (32 - n));
 }
 
-// 轮布尔函数 FF_j（标准 4.3 布尔函数）：前 16 轮异或，后 48 轮多数函数
-std::uint32_t FF(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z){
-    if (j >= 0 && j <= 15)
+// 轮布尔函数 FF_j：前 16 轮异或，后 48 轮多数函数
+std::uint32_t FF(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    if (j <= 15)
         return x ^ y ^ z;
     else
-        return (x & y) | (x & z) | (y & z); 
+        return (x & y) | (x & z) | (y & z);
 }
 
-// 轮布尔函数 GG_j（标准 4.3 布尔函数）：前 16 轮异或，后 48 轮 (x&y)|(~x&z)
-std::uint32_t GG(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z){
-    if (j >= 0 && j <= 15)
+// 轮布尔函数 GG_j：前 16 轮异或，后 48 轮 (x&y)|(~x&z)
+std::uint32_t GG(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    if (j <= 15)
         return x ^ y ^ z;
-    else 
-        return (x & y) | (~x & z); 
+    else
+        return (x & y) | (~x & z);
 }
 
-// 置换 P0（标准 4.4 置换函数）：压缩函数内使用
-std::uint32_t P0(const std::uint32_t x){
-    return x ^ (rotl(x,9)) ^ (rotl(x,17));
+// 置换 P0：压缩函数内使用
+std::uint32_t P0(const std::uint32_t x) {
+    return x ^ (rotl(x, 9)) ^ (rotl(x, 17));
 }
 
-// 置换 P1（标准 4.4 置换函数）：消息扩展内使用
-std::uint32_t P1(const std::uint32_t x){
-    return x ^ (rotl(x,15)) ^ (rotl(x,23));
+// 置换 P1：消息扩展内使用
+std::uint32_t P1(const std::uint32_t x) {
+    return x ^ (rotl(x, 15)) ^ (rotl(x, 23));
 }
 
-// 消息填充（标准 5.2 节）：补 0x80 → 补零至 56 mod 64 → 追加 64 位大端比特长度
+// ── 消息填充（标准 5.2 节）──
+// 补 0x80 → 补零至 56 mod 64 → 追加 64 位大端比特长度
 std::vector<std::uint8_t> sm3_pad(const std::vector<std::uint8_t>& msg) {
     std::uint64_t bitlen = static_cast<std::uint64_t>(msg.size()) * 8;   // 原始消息的比特长度（字节数 × 8）
     std::vector<std::uint8_t> out = msg;
     out.push_back(0x80);                                // 1. 末尾补 1 个 1 比特
-    while (out.size() % SM3_BLOCK_BYTES != SM3_PAD_TARGET) {                     // 2. 补零，为长度字段留出最后 8 字节
+    while (out.size() % SM3_BLOCK_BYTES != SM3_PAD_TARGET) {   // 2. 补零，为长度字段留出最后 8 字节
         out.push_back(0x00);
     }
     for (int i = 7; i >= 0; --i) {                      // 3. 64 位比特长度按大端序（高字节在前）
@@ -90,7 +90,8 @@ std::vector<std::uint8_t> sm3_pad(const std::vector<std::uint8_t>& msg) {
     return out;
 }
 
-// 分组拆字（标准 5.3.2 节第一步）：把填充后消息的第 i 个分组（64 字节）按大端拆成 16 个字 W[0..15]
+// ── 分组拆字（标准 5.3.2 节第一步）──
+// 把填充后消息的第 i 个分组（64 字节）按大端拆成 16 个字 W[0..15]
 std::array<std::uint32_t, SM3_PRE_SIZE> sm3_block_to_words(
     const std::vector<std::uint8_t>& out, std::size_t i) {
     const std::uint8_t* begin = out.data() + i * SM3_BLOCK_BYTES;
@@ -104,7 +105,9 @@ std::array<std::uint32_t, SM3_PRE_SIZE> sm3_block_to_words(
     return w;
 }
 
-// 第一类扩展（标准 5.3.2 节第二步）：由 w[j-16]..w[j-6] 生成 w[j]，j = 16..67
+// ── 消息扩展（标准 5.3.2 节）──
+
+// 第一类扩展：由 w[j-16]..w[j-6] 生成 w[j]，j = 16..67
 std::uint32_t sm3_expand_1_fun(const std::array<std::uint32_t, SM3_EXPAND_SIZE_1>& w,
     std::size_t j) {
     return P1(w[j - 16] ^ w[j - 9] ^ rotl(w[j - 3], 15))
@@ -112,7 +115,7 @@ std::uint32_t sm3_expand_1_fun(const std::array<std::uint32_t, SM3_EXPAND_SIZE_1
          ^ w[j - 6];
 }
 
-// 消息扩展（标准 5.3.2 节）：输入 16 个字，输出 68 个字 w[0..67]
+// 第一类扩展：输入 16 个字，输出 68 个字 w[0..67]
 std::array<std::uint32_t, SM3_EXPAND_SIZE_1> sm3_expand_1(
     const std::array<std::uint32_t, SM3_PRE_SIZE>& w) {
     std::array<std::uint32_t, SM3_EXPAND_SIZE_1> w_expand_1{};
@@ -125,13 +128,13 @@ std::array<std::uint32_t, SM3_EXPAND_SIZE_1> sm3_expand_1(
     return w_expand_1;
 }
 
-// 第二类扩展（标准 5.3.2 节第三步）：W'[j] = W[j] ⊕ W[j+4]，j = 0..63
+// 第二类扩展：W'[j] = W[j] ⊕ W[j+4]，j = 0..63
 std::uint32_t sm3_expand_2_fun(const std::array<std::uint32_t, SM3_EXPAND_SIZE_1>& w_expand_1,
     std::size_t j) {
     return w_expand_1[j] ^ w_expand_1[j + 4];
 }
 
-// 第二类扩展（标准 5.3.2 节）：输入 W[0..67]，输出 W'[0..63]
+// 第二类扩展：输入 W[0..67]，输出 W'[0..63]
 std::array<std::uint32_t, SM3_EXPAND_SIZE_2> sm3_expand_2(
     const std::array<std::uint32_t, SM3_EXPAND_SIZE_1>& w_expand_1) {
     std::array<std::uint32_t, SM3_EXPAND_SIZE_2> w_expand_2{};
@@ -141,7 +144,8 @@ std::array<std::uint32_t, SM3_EXPAND_SIZE_2> sm3_expand_2(
     return w_expand_2;
 }
 
-// 压缩函数 CF（标准 5.3.3 节）：对一个分组 B 做 64 轮迭代压缩，返回 V(i+1)
+// ── 压缩函数（标准 5.3.3 节）──
+// 对一个分组 B 做 64 轮迭代压缩，返回 V(i+1)
 std::array<std::uint32_t, SM3_IV_SIZE> sm3_cf(
     std::array<std::uint32_t, SM3_IV_SIZE> v,
     const std::array<std::uint32_t, SM3_PRE_SIZE>& b) {
@@ -151,9 +155,9 @@ std::array<std::uint32_t, SM3_IV_SIZE> sm3_cf(
 
     std::array<std::uint32_t, SM3_IV_SIZE> temp = v;   // 保存 V(i)，用于最后的异或
 
-    //64轮混淆
+    // 64 轮迭代（标准 5.3.3）
     for (std::size_t j = 0; j < 64; ++j) {
-        // 中间变量（标准 5.3.3）：SS1、SS2、TT1、TT2
+        // 中间变量：SS1、SS2、TT1、TT2（uint32_t 加法自动 mod 2^32）
         const std::uint32_t ss1 = rotl(rotl(v[0], 12) + v[4] + rotl(Tj(j), j % 32), 7);
         const std::uint32_t ss2 = ss1 ^ rotl(v[0], 12);
         const std::uint32_t tt1 = FF(j, v[0], v[1], v[2]) + v[3] + ss2 + wp[j];
@@ -177,23 +181,26 @@ std::array<std::uint32_t, SM3_IV_SIZE> sm3_cf(
         result[k] = v[k] ^ temp[k];
     }
     return result;
-} 
+}
 
-//迭代至最后
-std::array<std::uint32_t,SM3_IV_SIZE> sm3_compress(const std::vector<std::uint8_t> sm3_pad){
-        std::array<std::uint32_t, SM3_PRE_SIZE> b_i;
-        std::array<std::uint32_t, SM3_IV_SIZE> v{};
-        for (std::size_t k = 0; k < SM3_IV_SIZE; ++k){
-            v[k] = SM3_IV[k];
-        } 
-        std::size_t i = 0;
-        while (i * SM3_BLOCK_BYTES < sm3_pad.size()){
-           b_i = sm3_block_to_words(sm3_pad, i);
-           v = sm3_cf(v, b_i);
-           i ++;
-        }
-        return v;
+// ── 多分组迭代（标准 5.3.1 节）──
+// 输入填充后的完整消息，从 IV 开始逐分组压缩，返回最终状态 V
+std::array<std::uint32_t, SM3_IV_SIZE> sm3_compress(const std::vector<std::uint8_t>& padded) {
+    std::array<std::uint32_t, SM3_IV_SIZE> v{};
+    for (std::size_t k = 0; k < SM3_IV_SIZE; ++k) {
+        v[k] = SM3_IV[k];
     }
+    std::size_t i = 0;
+    while (i * SM3_BLOCK_BYTES < padded.size()) {
+        v = sm3_cf(v, sm3_block_to_words(padded, i));
+        ++i;
+    }
+    return v;
+}
+
+}  // namespace
+
+// ── 公共 API（与 sm3.h 一致）──
 
 // SM3 杂凑（标准 5.3.1 主流程）：填充 → 逐分组压缩 → 8 字大端转 32 字节摘要
 void sm3_hash(const std::uint8_t* data, std::size_t len, std::uint8_t out[32]) {
@@ -221,6 +228,5 @@ std::string sm3_hex(const std::string& data) {
     }
     return out;
 }
-
 
 }  // namespace sm3
