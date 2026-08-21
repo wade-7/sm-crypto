@@ -1,60 +1,105 @@
 // SM3 实现（GB/T 32905-2016）
 //
-// 目前还是空的。等你做完第 1 步 rotl 之后，
-// 第 2 步（消息填充 sm3_pad）就在这里实现，标准看 4.2 节。
+// ── 命名规范（与头文件路线图一致）──
+//   算法主步骤统一用 sm3_ 前缀（snake_case）：
+//     sm3_pad      消息填充（标准 5.2 节）
+//     sm3_expand   消息扩展（标准 5.3.2 节）
+//     sm3_compress 压缩函数（标准 5.3.3 节）
+//     sm3_hash     主流程（标准 5.3.1 节）
+//   内部轮工具函数保留国标短名，仅本文件内部使用：
+//     rotl（国标 <<< 运算）、Tj（4.2 常量）、
+//     FF/GG（4.3 布尔函数）、P0/P1（4.4 置换函数）
+//
+// ── 已实现 ──
+//   rotl、Tj、FF/GG、P0/P1              内部轮工具函数（国标第 4 章）
+//   sm3_pad             消息填充（标准 5.2 节）
+//   sm3_block_to_words  分组拆字（标准 5.3.1/5.3.2 节：64 字节分组 → 16 个字）
+//
+// ── 未完成（待实现，按顺序）──
+//   1. sm3_expand    消息扩展（标准 5.3.2 节）
+//   2. sm3_compress  压缩函数（标准 5.3.3 节）
+//   3. sm3_hash      主流程组装（标准 5.3.1 节，头文件已声明）
 
 #include "sm3.h"
-#include<vector>
+#include <vector>
+#include <array>
+namespace sm3 {
 
-//初始IV(8个字ABCDEFG);
-static const uint32_t SM3_IV[8] = {
+// ── SM3 常量 ──
+constexpr std::size_t SM3_BLOCK_BYTES    = 64;   // 一个分组 = 512 位 = 64 字节
+constexpr std::size_t SM3_WORD_BYTES     = 4;    // 一个字 32 位 = 4 字节
+constexpr std::size_t SM3_LEN_FIELD_BYTES = 8;   // 长度字段 64 位 = 8 字节
+constexpr std::size_t SM3_PAD_TARGET     = SM3_BLOCK_BYTES - SM3_LEN_FIELD_BYTES; // 56
+
+
+// 初始向量 IV（标准 4.1 初始值）：8 个 32 位字
+const std::uint32_t SM3_IV[8] = {
     0x7380166f, 0x4914b2b9, 0x172442d7, 0xda8a0600,
     0xa96f30bc, 0x163138aa, 0xe38dee4d, 0xb0fb0e4e
 };
 
-//常量Tj,分为前16后48;
-uint32_t Tj(int j) { return j <= 15 ? 0x79cc4519 : 0x7a879d8a; }
+// 轮常数 Tj（标准 4.2 常量）：前 16 轮用 0x79cc4519，后 48 轮用 0x7a879d8a
+std::uint32_t Tj(int j) { return j <= 15 ? 0x79cc4519 : 0x7a879d8a; }
 
-//循环左移n位，对字操作
-inline std :: uint32_t rotl(std :: uint32_t x,int n){
-    return x << n | x >> (32 - n); 
+// 32 位字循环左移 n 位
+std::uint32_t rotl(std::uint32_t x,int n){
+    return (x << n)| (x >> (32 - n)); 
 }
 
 
-std :: uint32_t FF(int j, uint32_t x, uint32_t y, uint32_t z){
-    if(z >= 0 && z <= 15){
+// 轮布尔函数 FF_j（标准 4.3 布尔函数）：前 16 轮异或，后 48 轮多数函数
+std::uint32_t FF(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z){
+    if (j >= 0 && j <= 15)
         return x ^ y ^ z;
-    }
-    else if(z >= 16 && z <=63){
+    else
         return (x & y) | (x & z) | (y & z); 
-    }
 }
 
-std :: uint32_t GG(int j, uint32_t x, uint32_t y, uint32_t z){
-    if(z >= 0 && z <= 15){
+// 轮布尔函数 GG_j（标准 4.3 布尔函数）：前 16 轮异或，后 48 轮 (x&y)|(~x&z)
+std::uint32_t GG(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z){
+    if (j >= 0 && j <= 15)
         return x ^ y ^ z;
-    }
-    else if(z >= 16 && z <=63){
+    else 
         return (x & y) | (~x & z); 
-    }
 }
 
-std :: uint32_t P0(const uint32_t x){
+// 置换 P0（标准 4.4 置换函数）：压缩函数内使用
+std::uint32_t P0(const std::uint32_t x){
     return x ^ (rotl(x,9)) ^ (rotl(x,17));
 }
 
-std :: uint32_t P1(const uint32_t x){
+// 置换 P1（标准 4.4 置换函数）：消息扩展内使用
+std::uint32_t P1(const std::uint32_t x){
     return x ^ (rotl(x,15)) ^ (rotl(x,23));
 }
 
-std :: vector<uint8_t> pad(const std :: vector<uint8_t>& msg){
-    uint64_t bitlen = (uint64_t)msg.size() * 8;         //size.()返回字节数;
-    std :: vector<uint8_t> out = msg;
-    out.push_back(0x80);
-    while (out.size() % 64 != 56){
-        out.push_back(0x0);
+// 消息填充（标准 5.2 节）：补 0x80 → 补零至 56 mod 64 → 追加 64 位大端比特长度
+std::vector<std::uint8_t> sm3_pad(const std::vector<std::uint8_t>& msg) {
+    std::uint64_t bitlen = static_cast<std::uint64_t>(msg.size()) * 8;   // 原始消息的比特长度（字节数 × 8）
+    std::vector<std::uint8_t> out = msg;
+    out.push_back(0x80);                                // 1. 末尾补 1 个 1 比特
+    while (out.size() % SM3_BLOCK_BYTES != SM3_PAD_TARGET) {                     // 2. 补零，为长度字段留出最后 8 字节
+        out.push_back(0x00);
     }
-    for(int i = 7;i >= 0;i--){
-        out.push_back((uint8_t)bitlen >> (8 * i));
+    for (int i = 7; i >= 0; --i) {                      // 3. 64 位比特长度按大端序（高字节在前）
+        out.push_back(static_cast<std::uint8_t>(bitlen >> (8 * i)));
     }
+    return out;
 }
+
+// 分组拆字（标准 5.3.1/5.3.2 节）：把填充后消息的第 i 个分组（64 字节）按大端拆成 16 个字
+std::array<std::uint32_t, 16> sm3_block_to_words(const std::vector<std::uint8_t>& out, std::size_t i) {
+    const std::uint8_t* begin = out.data() + i * SM3_BLOCK_BYTES;
+    std::array<std::uint32_t, 16> w{};
+    //对于组逐个分配每个字；通过每个字节移位或运算合成字；
+    for (std::size_t k = 0; k < 16; ++k) {
+        w[k] = (static_cast<std::uint32_t>(begin[4 * k])     << 24)
+             | (static_cast<std::uint32_t>(begin[4 * k + 1]) << 16)
+             | (static_cast<std::uint32_t>(begin[4 * k + 2]) << 8)
+             |  static_cast<std::uint32_t>(begin[4 * k + 3]);
+    }
+    return w;
+}
+
+
+}  // namespace sm3
