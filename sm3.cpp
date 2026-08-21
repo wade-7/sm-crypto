@@ -104,23 +104,39 @@ std::array<std::uint32_t, SM3_PRE_SIZE> sm3_block_to_words(const std::vector<std
 }
 
 // 第一类扩展（标准 5.3.2 节第二步）：由 w[j-16]..w[j-6] 生成 w[j]，j = 16..67
-std::uint32_t sm3_expand_1(const std::array<std::uint32_t, SM3_EXPAND_SIZE_1>& w, std::size_t j) {
+std::uint32_t sm3_expand_1_fun(const std::array<std::uint32_t, SM3_EXPAND_SIZE_1>& w, std::size_t j) {
     return P1(w[j - 16] ^ w[j - 9] ^ rotl(w[j - 3], 15))
          ^ rotl(w[j - 13], 7)
          ^ w[j - 6];
 }
 
 // 消息扩展（标准 5.3.2 节）：输入 16 个字，输出 68 个字 w[0..67]
-std::array<std::uint32_t, SM3_EXPAND_SIZE_1> sm3_expand(
+std::array<std::uint32_t, SM3_EXPAND_SIZE_1> sm3_expand_1(
     const std::array<std::uint32_t, SM3_PRE_SIZE>& w) {
     std::array<std::uint32_t, SM3_EXPAND_SIZE_1> w_expand_1{};
     for (std::size_t j = 0; j < SM3_PRE_SIZE; ++j) {
         w_expand_1[j] = w[j];                 // W0..W15 原样复制
     }
     for (std::size_t j = SM3_PRE_SIZE; j < SM3_EXPAND_SIZE_1; ++j) {
-        w_expand_1[j] = expand_1(w_expand_1, j);   // 生成 W16..W67
+        w_expand_1[j] = sm3_expand_1_fun(w_expand_1, j);   // 生成 W16..W67
     }
     return w_expand_1;
 }
+
+// 第二类扩展（标准 5.3.2 节第步）：由 w[j0]..w[67] 生成 wp[j]，j = 0..63
+std::uint32_t SM3_expand_2_fun(const std::array<std::uint32_t,SM3_EXPAND_SIZE_1> w_expand_1,std::size_t j){
+
+    return w_expand_1[j] ^ w_expand_1[j + 4];
+}
+
+// 消息扩展（标准 5.3.2 节）：输入 68 个字，输出 64 个字 w[0..64]
+std::array<std::uint32_t,SM3_EXPAND_SIZE_2> SM3_expand_2(
+    const std::array<std::uint32_t,SM3_EXPAND_SIZE_1>& w_expand_1){
+        std::array<std::uint32_t, SM3_EXPAND_SIZE_2> w_expand_2{};
+        for(std::size_t j = 0; j < 64; j++){
+            w_expand_2[j] = SM3_expand_2_fun(w_expand_1,j);
+        }
+        return w_expand_2;
+    }
 
 }  // namespace sm3
