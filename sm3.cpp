@@ -30,7 +30,9 @@ constexpr std::size_t SM3_BLOCK_BYTES    = 64;   // 一个分组 = 512 位 = 64 
 constexpr std::size_t SM3_WORD_BYTES     = 4;    // 一个字 32 位 = 4 字节
 constexpr std::size_t SM3_LEN_FIELD_BYTES = 8;   // 长度字段 64 位 = 8 字节
 constexpr std::size_t SM3_PAD_TARGET     = SM3_BLOCK_BYTES - SM3_LEN_FIELD_BYTES; // 56
-
+constexpr std::size_t SM3_PRE_SIZE       = 16;   // 一个分组拆分字数
+constexpr std::size_t SM3_EXPAND_SIZE_1  = 68;   // 第一类拓展
+constexpr std::size_t SM3_EXPAND_SIZE_2  = 64;   // 第二类拓展
 
 // 初始向量 IV（标准 4.1 初始值）：8 个 32 位字
 const std::uint32_t SM3_IV[8] = {
@@ -45,7 +47,6 @@ std::uint32_t Tj(int j) { return j <= 15 ? 0x79cc4519 : 0x7a879d8a; }
 std::uint32_t rotl(std::uint32_t x,int n){
     return (x << n)| (x >> (32 - n)); 
 }
-
 
 // 轮布尔函数 FF_j（标准 4.3 布尔函数）：前 16 轮异或，后 48 轮多数函数
 std::uint32_t FF(int j, std::uint32_t x, std::uint32_t y, std::uint32_t z){
@@ -88,8 +89,9 @@ std::vector<std::uint8_t> sm3_pad(const std::vector<std::uint8_t>& msg) {
 }
 
 // 分组拆字（标准 5.3.1/5.3.2 节）：把填充后消息的第 i 个分组（64 字节）按大端拆成 16 个字
-std::array<std::uint32_t, 16> sm3_block_to_words(const std::vector<std::uint8_t>& out, std::size_t i) {
+std::array<std::uint32_t, SM3_PRE_SIZE> sm3_block_to_words(const std::vector<std::uint8_t>& out, std::size_t i) {
     const std::uint8_t* begin = out.data() + i * SM3_BLOCK_BYTES;
+    //定义分组W0,W1...W15;
     std::array<std::uint32_t, 16> w{};
     //对于组逐个分配每个字；通过每个字节移位或运算合成字；
     for (std::size_t k = 0; k < 16; ++k) {
@@ -101,5 +103,24 @@ std::array<std::uint32_t, 16> sm3_block_to_words(const std::vector<std::uint8_t>
     return w;
 }
 
+// 第一类扩展（标准 5.3.2 节第二步）：由 w[j-16]..w[j-6] 生成 w[j]，j = 16..67
+std::uint32_t sm3_expand_1(const std::array<std::uint32_t, SM3_EXPAND_SIZE_1>& w, std::size_t j) {
+    return P1(w[j - 16] ^ w[j - 9] ^ rotl(w[j - 3], 15))
+         ^ rotl(w[j - 13], 7)
+         ^ w[j - 6];
+}
+
+// 消息扩展（标准 5.3.2 节）：输入 16 个字，输出 68 个字 w[0..67]
+std::array<std::uint32_t, SM3_EXPAND_SIZE_1> sm3_expand(
+    const std::array<std::uint32_t, SM3_PRE_SIZE>& w) {
+    std::array<std::uint32_t, SM3_EXPAND_SIZE_1> w_expand_1{};
+    for (std::size_t j = 0; j < SM3_PRE_SIZE; ++j) {
+        w_expand_1[j] = w[j];                 // W0..W15 原样复制
+    }
+    for (std::size_t j = SM3_PRE_SIZE; j < SM3_EXPAND_SIZE_1; ++j) {
+        w_expand_1[j] = expand_1(w_expand_1, j);   // 生成 W16..W67
+    }
+    return w_expand_1;
+}
 
 }  // namespace sm3
