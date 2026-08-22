@@ -76,3 +76,14 @@ compile_commands.json
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ===== Qt 生成物 / 临时文件 =====
+*.autosave
+*.user
+*.user.*
+CMakeLists.txt.user*
+.qtcreator/
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+*.qm
