@@ -11,8 +11,8 @@
 int main() {
     std::string line;
     while (std::getline(std::cin, line)) {
-        std::cout << "input : " << std::endl;
-        std::cout << "hash : "<<sm3::sm3_hex(line) << "\n";
+        std::cout << "input : " << line << std::endl;
+        std::cout << "hash : "<<sm3::sm3_hex(line) << "\n\n";
     }
     return 0;
 }
