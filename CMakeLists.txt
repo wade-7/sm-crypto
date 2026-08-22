@@ -17,7 +17,7 @@ add_executable(sm3_demo main.cpp)
 target_link_libraries(sm3_demo PRIVATE sm3)
 
 # ===== 测试程序：国标附录 A 测试向量 =====
-add_executable(sm3_test test_sm3.cpp)
+add_executable(sm3_test test/test_sm3.cpp)
 target_link_libraries(sm3_test PRIVATE sm3)
 
 # 注册 ctest 测试（供 ctest --test-dir build 使用）
